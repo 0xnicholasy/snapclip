@@ -9,8 +9,15 @@ import Testing
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     private static let thisFile = URL(fileURLWithPath: #filePath).standardizedFileURL.path
 
-    /// Creating or launching a Foundation `Process`.
-    private static let processLaunch = #"\bProcess\s*\(|\bProcess\.(run|launchedProcess)\b"#
+    /// Creating or launching a child process.
+    private static let processLaunch =
+        #"\bProcess\s*\(|\bProcess\.(run|launchedProcess)\b|\bNSTask\b|\bposix_spawnp?\b|\bpopen\b"#
+
+    /// Directories (and their file types) the code scans below read.
+    private static let scanned: [(directory: String, extensions: Set<String>)] = [
+        ("Sources/SnapClipCore", ["swift"]), ("Sources/SnapClip", ["swift"]), ("Tests", ["swift"]),
+        ("scripts", ["sh"]), (".github", ["yml", "yaml"]),
+    ]
 
     private static func files(under directory: String, extensions: Set<String>) -> [URL] {
         let base = root.appendingPathComponent(directory)
@@ -31,7 +38,7 @@ import Testing
         var hits: [String] = []
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false)
+            for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
                 .enumerated() where line.contains(regex)
             {
                 hits.append("\(relative(file)):\(index + 1)")
@@ -41,13 +48,16 @@ import Testing
     }
 
     private static func isEmoji(_ scalar: Unicode.Scalar) -> Bool {
+        // Above U+00FF so digits, '#', '*' and the copyright and registered signs stay allowed.
         // U+FE0F forces emoji rendering on an otherwise text-style symbol.
-        scalar.properties.isEmojiPresentation || scalar.value == 0xFE0F
+        (scalar.properties.isEmoji && scalar.value > 0xFF) || scalar.value == 0xFE0F
     }
 
     @Test func sourceTreeIsFound() {
-        // Guards the scans below against passing vacuously on an empty file list.
-        #expect(Self.files(under: "Sources/SnapClipCore", extensions: ["swift"]).count > 5)
+        // Guards the scans below against passing vacuously on a moved or empty directory.
+        for (directory, extensions) in Self.scanned {
+            #expect(!Self.files(under: directory, extensions: extensions).isEmpty, "Nothing to scan in \(directory)")
+        }
         #expect(Self.files(under: "Tests", extensions: ["swift"]).contains {
             $0.standardizedFileURL.path == Self.thisFile
         })
@@ -56,15 +66,12 @@ import Testing
     @Test func codeContainsNoEmoji() throws {
         // Emoji in code break on some Linux terminals and toolchains.
         let code =
-            Self.files(under: "Sources", extensions: ["swift"])
-            + Self.files(under: "Tests", extensions: ["swift"])
-            + Self.files(under: "scripts", extensions: ["sh"])
-            + Self.files(under: ".github", extensions: ["yml", "yaml"])
+            Self.scanned.flatMap { Self.files(under: $0.directory, extensions: $0.extensions) }
             + [Self.root.appendingPathComponent("Package.swift")]
         var hits: [String] = []
         for file in code {
             let text = try String(contentsOf: file, encoding: .utf8)
-            for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false)
+            for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
                 .enumerated() where line.unicodeScalars.contains(where: Self.isEmoji)
             {
                 hits.append("\(Self.relative(file)):\(index + 1)")
