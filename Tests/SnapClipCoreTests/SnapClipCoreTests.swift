@@ -312,6 +312,8 @@ private func setScreenCaptureXattr(_ path: String) throws {
         store.add(path: try f.makeFile("a.png"))
         let found = try sidecars(in: stateDir)
         #expect(found.count == 1)
+        // The suffix is the injected now() as ISO 8601 basic UTC: sorts by time, has no colons.
+        #expect(found.first?.lastPathComponent == "tracked.json.unreadable-19700112T134640Z")
         #expect(try Data(contentsOf: #require(found.first)) == garbage)
         let reloaded = TrackerStore(storeURL: url, now: { f.clock.now }, trash: { _ in })
         #expect(reloaded.items.count == 1)
